@@ -103,6 +103,17 @@ describe("horloge", () => {
     expect(engine.playing).toBe(true);
   });
 
+  it("anticipe d'une image pour que l'écran coïncide avec le son (displayLead)", async () => {
+    const { engine } = await engineWith();
+    await engine.play(0);
+    fake.setNow(fake.transport.starts[0] + 1.0);
+    expect(engine.songTime(1 / 60)).toBeCloseTo(1.0 + 1 / 60, 6);
+    fake.setNow(fake.transport.starts[0] - 0.5); // aussi pendant le pré-roll
+    expect(engine.songTime(0.1)).toBeCloseTo(-0.4, 6);
+    engine.pause();
+    expect(engine.songTime(0.1)).toBe(engine.songTime()); // à l'arrêt, rien à anticiper
+  });
+
   it("retire la latence de sortie : l'image montre ce qui sort des haut-parleurs", async () => {
     const { engine } = await engineWith();
     fake.clock.latency = 0.03;

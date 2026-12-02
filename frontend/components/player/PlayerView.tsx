@@ -317,13 +317,18 @@ export function PlayerView() {
     let worst = 0;
     let last = performance.now();
     let windowStart = last;
+    // Intervalle entre deux images de l'écran (≈ 16,7 ms à 60 Hz) : l'image dessinée maintenant
+    // sera affichée à la suivante, on dessine donc la position entendue à cet instant-là.
+    let frameInterval = 1 / 60;
     const loopFn = (now: number) => {
       frame = requestAnimationFrame(loopFn);
       const engine = engineRef.current;
       const data = dataRef.current;
+      const delta = (now - last) / 1000;
       worst = Math.max(worst, now - last);
       last = now;
       frames++;
+      if (delta > 0.004 && delta < 0.04) frameInterval = 0.9 * frameInterval + 0.1 * delta;
       if (now - windowStart >= 1000) {
         stats.fps = Math.round((frames * 1000) / (now - windowStart));
         stats.worstFrameMs = Math.round(worst);
@@ -339,7 +344,7 @@ export function PlayerView() {
       if (!engine || !data || size.width === 0) return;
 
       const s = usePlayerStore.getState();
-      const time = engine.songTime();
+      const time = engine.songTime(frameInterval);
       if (engine.waiting)
         anchorRef.current = null; // l'attente interrompt la mesure de dérive
       else if (engine.playing && !engine.countInRemaining()) {

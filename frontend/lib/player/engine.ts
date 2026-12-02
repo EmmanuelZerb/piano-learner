@@ -110,9 +110,11 @@ export class PlayerEngine {
   }
 
   /** Position (s) dans le morceau à l'instant entendu. Avant le départ programmé (décompte),
-   * la position recule d'autant : les notes tombent et atteignent le clavier pile au départ. */
-  songTime(): number {
-    const heard = this.audioTime();
+   * la position recule d'autant : les notes tombent et atteignent le clavier pile au départ.
+   * `displayLead` : l'image dessinée maintenant n'est affichée qu'à la prochaine image de
+   * l'écran ; on dessine donc la position qui sera entendue à ce moment-là. */
+  songTime(displayLead = 0): number {
+    const heard = this.audioTime() + displayLead;
     if (this.runFrom !== null && heard < this.runFrom)
       return countInPosition(this.startPosition, this.runFrom, heard, this.speed);
     const running =
