@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import { Segmented } from "@/components/player/Segmented";
 import { getPracticeHistory, type PracticeHistory } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 import { LEVEL_LABELS } from "@/lib/music";
@@ -16,22 +17,70 @@ type MidiState = {
   connect: () => Promise<void>;
 };
 
-const MODE_LABELS: Record<PracticeMode, string> = {
-  off: "Désactivé",
-  wait: "Attente (la lecture attend la bonne note)",
-  free: "Libre (justes / fausses en direct)",
-};
-const HANDS_LABELS: Record<PracticeHands, string> = {
-  R: "Main droite (la gauche est jouée)",
-  L: "Main gauche (la droite est jouée)",
-  LR: "Deux mains",
+const MODE_OPTIONS = [
+  ["off", "Écouter"],
+  ["wait", "Attente"],
+  ["free", "Libre"],
+] as const satisfies readonly (readonly [PracticeMode, string])[];
+const HANDS_OPTIONS = [
+  ["R", "Main droite"],
+  ["L", "Main gauche"],
+  ["LR", "Deux mains"],
+] as const satisfies readonly (readonly [PracticeHands, string])[];
+const MODE_HELP: Record<PracticeMode, string> = {
+  off: "Le lecteur joue tout.",
+  wait: "La lecture s'arrête avant chaque note : joue-la pour continuer. L'autre main est jouée.",
+  free: "La lecture continue ; chaque note est jugée juste, fausse ou manquée (±150 ms).",
 };
 const MODE_SHORT = { wait: "attente", free: "libre" } as const;
 
 const percent = (value: number) => `${Math.round(value * 100)} %`;
 
-export function PracticePanel(props: { trackId: string; midi: MidiState; onFinish: () => void }) {
-  const { trackId, midi, onFinish } = props;
+/** Ligne d'entraînement toujours visible : mode, mains, score et fin de séance. */
+export function PracticePanel(props: { onFinish: () => void }) {
+  const s = usePlayerStore();
+  const total = s.score.hits + s.score.wrongs + s.score.misses;
+
+  return (
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+      <Segmented
+        label="Entraînement"
+        title={MODE_HELP[s.practiceMode]}
+        value={s.practiceMode}
+        options={MODE_OPTIONS}
+        onChange={(practiceMode) => s.set({ practiceMode })}
+      />
+      {s.practiceMode !== "off" && (
+        <>
+          <Segmented
+            label="Je joue"
+            value={s.practiceHands}
+            options={HANDS_OPTIONS}
+            onChange={(practiceHands) => s.set({ practiceHands })}
+          />
+          <p className="text-sm text-zinc-100">
+            <span className="text-yellow-300">{s.score.hits} justes</span> ·{" "}
+            <span className="text-red-400">{s.score.wrongs} fausses</span> ·{" "}
+            <span className="text-zinc-300">{s.score.misses} manquées</span>
+            {total > 0 && <> · {percent(accuracy(s.score))}</>}
+          </p>
+          <button
+            type="button"
+            onClick={props.onFinish}
+            className="rounded bg-zinc-100 px-3 py-1 text-xs font-medium text-zinc-900"
+          >
+            Terminer la séance
+          </button>
+          <span className="text-xs text-zinc-500">{MODE_HELP[s.practiceMode]}</span>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Clavier MIDI, son des notes jouées et historique : dans le volet replié. */
+export function PracticeExtras(props: { trackId: string; midi: MidiState }) {
+  const { trackId, midi } = props;
   const s = usePlayerStore();
   const [history, setHistory] = useState<PracticeHistory | null>(null);
   const saved = s.summary?.saved ?? false;
@@ -44,41 +93,8 @@ export function PracticePanel(props: { trackId: string; midi: MidiState; onFinis
     return () => controller.abort();
   }, [trackId, saved]);
 
-  const total = s.score.hits + s.score.wrongs + s.score.misses;
-
   return (
-    <div className="flex flex-wrap gap-x-8 gap-y-3 text-xs text-zinc-400">
-      <div className="space-y-2">
-        <label className="flex items-center gap-2">
-          Mode
-          <select
-            value={s.practiceMode}
-            onChange={(e) => s.set({ practiceMode: e.target.value as PracticeMode })}
-            className="rounded bg-zinc-800 px-2 py-1 text-zinc-100"
-          >
-            {Object.entries(MODE_LABELS).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex items-center gap-2">
-          Je joue
-          <select
-            value={s.practiceHands}
-            onChange={(e) => s.set({ practiceHands: e.target.value as PracticeHands })}
-            className="rounded bg-zinc-800 px-2 py-1 text-zinc-100"
-          >
-            {Object.entries(HANDS_LABELS).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-
+    <>
       <div className="space-y-2">
         {midi.connected ? (
           <label className="flex items-center gap-2">
@@ -98,6 +114,7 @@ export function PracticePanel(props: { trackId: string; midi: MidiState; onFinis
           </label>
         ) : (
           <button
+            type="button"
             onClick={() => void midi.connect()}
             className="rounded bg-zinc-800 px-2 py-1 text-zinc-100 hover:bg-zinc-700"
           >
@@ -115,23 +132,6 @@ export function PracticePanel(props: { trackId: string; midi: MidiState; onFinis
         </label>
         <p>Sans clavier : clique sur les touches à l&apos;écran.</p>
       </div>
-
-      {s.practiceMode !== "off" && (
-        <div className="space-y-2">
-          <p className="text-sm text-zinc-100">
-            <span className="text-yellow-300">{s.score.hits} justes</span> ·{" "}
-            <span className="text-red-400">{s.score.wrongs} fausses</span> ·{" "}
-            <span className="text-zinc-300">{s.score.misses} manquées</span>
-            {total > 0 && <> · {percent(accuracy(s.score))}</>}
-          </p>
-          <button
-            onClick={onFinish}
-            className="rounded bg-zinc-100 px-3 py-1 font-medium text-zinc-900"
-          >
-            Terminer la séance
-          </button>
-        </div>
-      )}
 
       {history && history.sessions.length > 0 && (
         <div className="space-y-1">
@@ -151,7 +151,7 @@ export function PracticePanel(props: { trackId: string; midi: MidiState; onFinis
           </ul>
         </div>
       )}
-    </div>
+    </>
   );
 }
 
@@ -178,6 +178,7 @@ export function PracticeSummaryDialog() {
               : "enregistrement…"}
         </p>
         <button
+          type="button"
           onClick={() => set({ summary: null })}
           className="rounded-lg bg-zinc-100 px-4 py-1.5 text-sm font-medium text-zinc-900"
         >

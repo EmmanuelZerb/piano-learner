@@ -3,6 +3,7 @@ import type { Job, JobStatus } from "@/lib/api";
 export const STEP_LABELS: Record<string, string> = {
   queued: "En attente",
   starting: "Démarrage",
+  midi: "Lecture du fichier MIDI",
   download: "Téléchargement",
   convert: "Conversion",
   separate: "Séparation des pistes",

@@ -2,6 +2,7 @@
 
 import type { ReactNode, RefObject } from "react";
 
+import { Segmented } from "@/components/player/Segmented";
 import type { Level } from "@/lib/api";
 import { LEVEL_LABELS } from "@/lib/music";
 import { SPEED_MAX, SPEED_MIN } from "@/lib/player/notes";
@@ -25,26 +26,29 @@ type Props = {
   progressRef: RefObject<HTMLDivElement | null>;
   timeRef: RefObject<HTMLSpanElement | null>;
   accompanimentChoices: string[];
+  originalLabel: string;
   disabled: boolean;
   practice: ReactNode;
+  practiceExtras: ReactNode;
   editor: ReactNode;
 };
 
-const ACCOMPANIMENT_LABELS: Record<string, string> = {
-  ...STEM_LABELS,
-  original: "Mixage original",
-};
+const LEVEL_OPTIONS = (Object.keys(LEVEL_LABELS) as Level[]).map(
+  (level) => [level, LEVEL_LABELS[level]] as const,
+);
 
-function Toggle(props: {
+export function Toggle(props: {
   on: boolean;
   onClick: () => void;
-  children: React.ReactNode;
+  children: ReactNode;
   title?: string;
 }) {
   return (
     <button
+      type="button"
       onClick={props.onClick}
       title={props.title}
+      aria-pressed={props.on}
       className={`rounded px-2 py-1 text-xs font-medium ${
         props.on ? "bg-zinc-100 text-zinc-900" : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
       }`}
@@ -62,11 +66,14 @@ export function PlayerControls({
   progressRef,
   timeRef,
   accompanimentChoices,
+  originalLabel,
   practice,
+  practiceExtras,
   editor,
 }: Props) {
   const s = usePlayerStore();
   const playing = s.status === "playing";
+  const accompanimentLabels: Record<string, string> = { ...STEM_LABELS, original: originalLabel };
 
   return (
     <div className="space-y-2 border-t border-zinc-800 px-4 py-3 text-sm">
@@ -94,15 +101,25 @@ export function PlayerControls({
         />
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
         <button
+          type="button"
           onClick={actions.togglePlay}
           disabled={disabled}
           className="w-24 rounded-lg bg-zinc-100 px-3 py-1.5 font-semibold text-zinc-900 disabled:opacity-40"
+          title="Espace"
         >
           {playing ? "Pause" : "Lecture"}
         </button>
         <span ref={timeRef} className="w-24 font-mono text-xs text-zinc-400" />
+
+        <Segmented
+          label="Niveau"
+          title="Touches 1, 2, 3"
+          value={s.level}
+          options={LEVEL_OPTIONS}
+          onChange={(level) => s.set({ level })}
+        />
 
         <label className="flex items-center gap-2">
           <span className="text-zinc-400">Vitesse</span>
@@ -119,27 +136,56 @@ export function PlayerControls({
 
         <div className="flex items-center gap-1">
           <Toggle
-            on={s.loopA !== null}
-            onClick={() => actions.setLoopPoint("a")}
-            title="Début de boucle (A)"
+            on={s.countIn}
+            onClick={() => s.set({ countIn: !s.countIn })}
+            title="Décompte de 4 temps avant le départ (C)"
           >
-            A
+            Décompte
           </Toggle>
           <Toggle
-            on={s.loopB !== null}
-            onClick={() => actions.setLoopPoint("b")}
-            title="Fin de boucle (B)"
+            on={s.metronome}
+            onClick={() => s.set({ metronome: !s.metronome })}
+            title="Métronome (M)"
           >
+            Métronome
+          </Toggle>
+          <Toggle
+            on={s.showNames}
+            onClick={() => s.set({ showNames: !s.showNames })}
+            title="Nom des notes sur les touches (N)"
+          >
+            Notes
+          </Toggle>
+        </div>
+      </div>
+
+      {practice}
+
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+        <div
+          className="flex items-center gap-1"
+          title="Boucle : A = début, B = fin, Échap = effacer"
+        >
+          <span className="text-zinc-400">Boucle</span>
+          <Toggle on={s.loopA !== null} onClick={() => actions.setLoopPoint("a")} title="Début (A)">
+            A
+          </Toggle>
+          <Toggle on={s.loopB !== null} onClick={() => actions.setLoopPoint("b")} title="Fin (B)">
             B
           </Toggle>
           {(s.loopA !== null || s.loopB !== null) && (
-            <button onClick={actions.clearLoop} className="px-1 text-xs text-zinc-400 underline">
+            <button
+              type="button"
+              onClick={actions.clearLoop}
+              className="px-1 text-xs text-zinc-400 underline"
+            >
               effacer
             </button>
           )}
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1" title="Mains jouées par le lecteur">
+          <span className="text-zinc-400">Jouer</span>
           <Toggle
             on={!s.muted.L}
             onClick={() => s.set({ muted: { ...s.muted, L: !s.muted.L } })}
@@ -156,52 +202,16 @@ export function PlayerControls({
           </Toggle>
         </div>
 
-        <select
-          value={s.level}
-          onChange={(e) => s.set({ level: e.target.value as Level })}
-          className="rounded bg-zinc-800 px-2 py-1 text-xs"
-          aria-label="Niveau"
+        <Toggle
+          on={s.editing}
+          onClick={() => {
+            if (!s.editing) actions.pause();
+            s.set({ editing: !s.editing, selected: null });
+          }}
+          title="Corriger des notes (E)"
         >
-          {(Object.keys(LEVEL_LABELS) as Level[]).map((level) => (
-            <option key={level} value={level}>
-              {LEVEL_LABELS[level]}
-            </option>
-          ))}
-        </select>
-
-        <div className="flex items-center gap-1">
-          <Toggle
-            on={s.countIn}
-            onClick={() => s.set({ countIn: !s.countIn })}
-            title="Décompte de 4 temps (C)"
-          >
-            Décompte
-          </Toggle>
-          <Toggle
-            on={s.metronome}
-            onClick={() => s.set({ metronome: !s.metronome })}
-            title="Métronome (M)"
-          >
-            Métronome
-          </Toggle>
-          <Toggle
-            on={s.showNames}
-            onClick={() => s.set({ showNames: !s.showNames })}
-            title="Nom des notes (N)"
-          >
-            Notes
-          </Toggle>
-          <Toggle
-            on={s.editing}
-            onClick={() => {
-              if (!s.editing) actions.pause();
-              s.set({ editing: !s.editing, selected: null });
-            }}
-            title="Corriger des notes (E)"
-          >
-            Éditer
-          </Toggle>
-        </div>
+          Éditer
+        </Toggle>
 
         <label className="flex items-center gap-2">
           <span className="text-zinc-400">Zoom</span>
@@ -225,16 +235,12 @@ export function PlayerControls({
         </div>
       )}
 
-      <details className="text-xs text-zinc-400" open={s.practiceMode !== "off" || undefined}>
-        <summary className="cursor-pointer">
-          Entraînement (clavier MIDI, score, progression)
-        </summary>
-        <div className="mt-2">{practice}</div>
-      </details>
-
       <details className="text-xs text-zinc-400">
-        <summary className="cursor-pointer">Accompagnement, volumes et raccourcis</summary>
+        <summary className="cursor-pointer">
+          Clavier MIDI, historique, accompagnement, volumes et raccourcis
+        </summary>
         <div className="mt-2 flex flex-wrap gap-x-8 gap-y-3">
+          {practiceExtras}
           <div className="space-y-1">
             <p className="text-zinc-300">Jouer aussi les pistes d&apos;origine :</p>
             <div className="flex flex-wrap gap-1">
@@ -250,7 +256,7 @@ export function PlayerControls({
                     })
                   }
                 >
-                  {ACCOMPANIMENT_LABELS[name] ?? name}
+                  {accompanimentLabels[name] ?? name}
                 </Toggle>
               ))}
             </div>

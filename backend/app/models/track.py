@@ -13,6 +13,7 @@ TRANSCRIBABLE_STEMS = {"piano", "other", "bass", "guitar", "vocals"}
 class TrackSource(StrEnum):
     UPLOAD = "upload"
     YOUTUBE = "youtube"
+    MIDI = "midi"  # fichier MIDI importé tel quel : pas de séparation ni de transcription
 
 
 def _new_id() -> str:

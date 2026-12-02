@@ -77,6 +77,7 @@ export function TrackDetail() {
     return <p className={error ? "text-red-500" : "text-zinc-500"}>{error ?? "Chargement…"}</p>;
 
   const running = job !== null && !isFinished(job.status);
+  const isMidi = track.source === "midi";
 
   return (
     <>
@@ -114,23 +115,38 @@ export function TrackDetail() {
       {job && <JobProgress key={job.id} job={job} onFinished={onJobFinished} />}
 
       <section className="rounded-xl border border-zinc-200 p-6 dark:border-zinc-800">
-        <h2 className="mb-3 font-medium">Mixage original</h2>
+        <h2 className="mb-3 font-medium">
+          {isMidi ? "Aperçu sonore (rendu synthétique du fichier MIDI)" : "Mixage original"}
+        </h2>
         <audio controls preload="none" src={mediaUrl(track.audio_url)} className="w-full" />
+        {isMidi && (
+          <p className="mt-3 text-sm text-zinc-500">
+            Importé depuis le fichier MIDI « {track.original_filename} » : les notes affichées sont
+            celles du fichier, sans séparation ni transcription.{" "}
+            <a href={mediaUrl(`/tracks/${track.id}/midi/midi.mid`)} className="underline">
+              Télécharger le MIDI d&apos;origine
+            </a>
+          </p>
+        )}
       </section>
 
-      <StemsPanel
-        key={`s${pipelineVersion}`}
-        track={track}
-        onTrackChange={setTrack}
-        busy={running}
-        onSeparate={() => void startJob({ until: "separate" })}
-      />
-      <TranscriptionPanel
-        key={`t${pipelineVersion}`}
-        track={track}
-        busy={running}
-        onTranscribe={(transcribe) => void startJob({ until: "transcribe", transcribe })}
-      />
+      {!isMidi && (
+        <StemsPanel
+          key={`s${pipelineVersion}`}
+          track={track}
+          onTrackChange={setTrack}
+          busy={running}
+          onSeparate={() => void startJob({ until: "separate" })}
+        />
+      )}
+      {!isMidi && (
+        <TranscriptionPanel
+          key={`t${pipelineVersion}`}
+          track={track}
+          busy={running}
+          onTranscribe={(transcribe) => void startJob({ until: "transcribe", transcribe })}
+        />
+      )}
       <ArrangementPanel key={`a${pipelineVersion}`} trackId={track.id} />
     </>
   );

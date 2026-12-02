@@ -25,7 +25,7 @@ export type Track = {
   id: string;
   title: string;
   artist: string | null;
-  source: "upload" | "youtube";
+  source: "upload" | "youtube" | "midi";
   source_url: string | null;
   original_filename: string | null;
   duration_s: number;

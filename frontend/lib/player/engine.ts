@@ -9,9 +9,11 @@
 import * as Tone from "tone";
 
 import { sustainedEnds, type ArrangementData, type Hand } from "@/lib/player/notes";
+import { attackDelays, nearestSample } from "@/lib/player/onset";
 import { SALAMANDER_URLS } from "@/lib/player/samples.mjs";
 import {
   beatPeriod,
+  countInPosition,
   PPQ,
   secondsToTicks,
   tickTime,
@@ -21,7 +23,14 @@ import {
 
 const START_DELAY_S = 0.05;
 
-type NoteEvent = { time: string; type: "on" | "off"; note: string; velocity: number; hand: Hand };
+type NoteEvent = {
+  time: string;
+  type: "on" | "off";
+  note: string;
+  pitch: number;
+  velocity: number;
+  hand: Hand;
+};
 type AccompanimentNode = Tone.Player | Tone.GrainPlayer;
 
 export class PlayerEngine {
@@ -29,7 +38,11 @@ export class PlayerEngine {
   private readonly transport = Tone.getTransport();
   private readonly pianoGain = new Tone.Gain(0.9).toDestination();
   private readonly accGain = new Tone.Gain(0.7).toDestination();
-  private readonly sampler: Tone.Sampler;
+  // Créé une fois les échantillons chargés et analysés (retard d'attaque de chacun).
+  private sampler: Tone.Sampler | null = null;
+  private readonly buffers: Tone.ToneAudioBuffers;
+  private delays = new Map<number, number>();
+  private delayPitches: number[] = [];
   private readonly click = new Tone.Synth({
     oscillator: { type: "square" },
     envelope: { attack: 0.001, decay: 0.04, sustain: 0, release: 0.01 },
@@ -46,9 +59,11 @@ export class PlayerEngine {
   private waitPart: Tone.Part<{ time: string; index: number }> | null = null;
   private wait: { index: number; at: number } | null = null;
   private resumedFrom: number | null = null;
-  // Intervalle (temps audio) pendant lequel le Transport avance réellement.
+  // Intervalle (temps audio) pendant lequel le Transport avance réellement, et position du
+  // morceau à `runFrom` (pour le pré-roll qui précède le départ).
   private runFrom: number | null = null;
   private runUntil: number | null = null;
+  private startPosition = 0;
   private accBuffers = new Map<string, Tone.ToneAudioBuffer>();
   private accEnabled: string[] = [];
   private accNodes: AccompanimentNode[] = [];
@@ -59,13 +74,27 @@ export class PlayerEngine {
     this.transport.PPQ = PPQ;
     this.transport.bpm.value = transportBpm(1);
     this.transport.loop = false;
-    this.sampler = new Tone.Sampler({
-      urls: SALAMANDER_URLS,
-      baseUrl: samplesBaseUrl,
-      release: 1,
-    }).connect(this.pianoGain);
+    this.buffers = new Tone.ToneAudioBuffers(SALAMANDER_URLS, undefined, samplesBaseUrl);
     this.transport.on("loop", this.onLoop);
-    this.ready = Tone.loaded();
+    this.ready = Tone.loaded().then(() => this.buildSampler());
+  }
+
+  private buildSampler(): void {
+    const names = Object.keys(SALAMANDER_URLS);
+    const loaded = Object.fromEntries(names.map((name) => [name, this.buffers.get(name)]));
+    const first = loaded[names[0]];
+    this.delays = attackDelays(
+      Object.fromEntries(names.map((name) => [name, loaded[name].toArray(0) as Float32Array])),
+      first.sampleRate,
+    );
+    this.delayPitches = [...this.delays.keys()];
+    this.sampler = new Tone.Sampler({ urls: loaded, release: 1 }).connect(this.pianoGain);
+  }
+
+  /** Retard d'attaque (s) de l'échantillon qui servira pour cette hauteur. */
+  attackDelay(pitch: number): number {
+    if (this.delayPitches.length === 0) return 0;
+    return this.delays.get(nearestSample(this.delayPitches, pitch)) ?? 0;
   }
 
   // --- Horloge ------------------------------------------------------------------------------
@@ -80,9 +109,14 @@ export class PlayerEngine {
     return raw.currentTime - (raw.outputLatency || 0);
   }
 
-  /** Position (s) dans le morceau à l'instant entendu. */
-  songTime(): number {
-    const heard = this.audioTime();
+  /** Position (s) dans le morceau à l'instant entendu. Avant le départ programmé (décompte),
+   * la position recule d'autant : les notes tombent et atteignent le clavier pile au départ.
+   * `displayLead` : l'image dessinée maintenant n'est affichée qu'à la prochaine image de
+   * l'écran ; on dessine donc la position qui sera entendue à ce moment-là. */
+  songTime(displayLead = 0): number {
+    const heard = this.audioTime() + displayLead;
+    if (this.runFrom !== null && heard < this.runFrom)
+      return countInPosition(this.startPosition, this.runFrom, heard, this.speed);
     const running =
       this.runFrom !== null &&
       heard >= this.runFrom &&
@@ -95,7 +129,7 @@ export class PlayerEngine {
   /** Secondes restantes avant la fin du décompte (null hors décompte). */
   countInRemaining(): number | null {
     if (this.countInEnd === null) return null;
-    const left = this.countInEnd - Tone.getContext().currentTime;
+    const left = this.countInEnd - this.audioTime();
     if (left <= 0) this.countInEnd = null;
     return left > 0 ? left : null;
   }
@@ -104,25 +138,41 @@ export class PlayerEngine {
     return beatPeriod(this.data?.tempo ?? 120, this.speed);
   }
 
+  /** Instant audio (horloge du contexte) du départ programmé, null à l'arrêt. Sert aux
+   * mesures de synchronisation : chaque note sonne à `transportStart + start / vitesse`. */
+  transportStart(): number | null {
+    return this.runFrom;
+  }
+
+  get arrangement(): ArrangementData | null {
+    return this.data;
+  }
+
+  get playbackSpeed(): number {
+    return this.speed;
+  }
+
   // --- Contenu ------------------------------------------------------------------------------
 
   setArrangement(data: ArrangementData): void {
     this.data = data;
     this.part?.dispose();
     this.metronomePart?.dispose();
-    this.sampler.releaseAll();
+    this.sampler?.releaseAll();
 
     const ends = sustainedEnds(data.notes, data.pedals);
     const events: NoteEvent[] = [];
     data.notes.forEach((n, i) => {
       const note = Tone.Frequency(n.pitch, "midi").toNote();
-      const velocity = n.velocity / 127;
-      events.push({ time: tickTime(n.start), type: "on", note, velocity, hand: n.hand });
-      events.push({ time: tickTime(ends[i]), type: "off", note, velocity, hand: n.hand });
+      const base = { note, pitch: n.pitch, velocity: n.velocity / 127, hand: n.hand };
+      events.push({ ...base, time: tickTime(n.start), type: "on" });
+      events.push({ ...base, time: tickTime(ends[i]), type: "off" });
     });
     this.part = new Tone.Part<NoteEvent>((time, ev) => {
-      if (ev.type === "off") this.sampler.triggerRelease(ev.note, time);
-      else if (!this.muted[ev.hand]) this.sampler.triggerAttack(ev.note, time, ev.velocity);
+      if (ev.type === "off") this.sampler?.triggerRelease(ev.note, time);
+      else if (!this.muted[ev.hand])
+        // L'échantillon part un peu avant pour que son attaque audible tombe sur `time`.
+        this.sampler?.triggerAttack(ev.note, time - this.attackDelay(ev.pitch), ev.velocity);
     }, events).start(0);
 
     const beats = data.beats.map((b, i) => ({ time: tickTime(b), accent: i % 4 === 0 }));
@@ -142,10 +192,11 @@ export class PlayerEngine {
       startAt += countInBeats * period;
       this.countInEnd = startAt;
     }
+    this.startPosition = this.transport.ticks / PPQ;
     this.transport.start(startAt);
     this.runFrom = startAt;
     this.runUntil = null;
-    this.restartAccompaniment(startAt, this.transport.ticks / PPQ);
+    this.restartAccompaniment(startAt, this.startPosition);
   }
 
   pause(): void {
@@ -153,7 +204,7 @@ export class PlayerEngine {
     this.runFrom = null;
     this.countInEnd = null;
     this.wait = null;
-    this.sampler.releaseAll();
+    this.sampler?.releaseAll();
     this.stopAccompaniment();
   }
 
@@ -161,7 +212,7 @@ export class PlayerEngine {
     const target = Math.max(0, Math.min(seconds, this.data?.duration ?? seconds));
     this.wait = null;
     this.transport.ticks = secondsToTicks(target);
-    this.sampler.releaseAll();
+    this.sampler?.releaseAll();
     if (this.playing) this.restartAccompaniment(Tone.now(), target);
   }
 
@@ -184,7 +235,7 @@ export class PlayerEngine {
   }
 
   private onLoop = (time: number): void => {
-    this.sampler.releaseAll(time);
+    this.sampler?.releaseAll(time);
     this.restartAccompaniment(time, this.loopStart);
   };
 
@@ -227,6 +278,7 @@ export class PlayerEngine {
     const position = this.transport.getTicksAtTime(this.wait.at) / PPQ;
     this.resumedFrom = this.wait.index;
     this.wait = null;
+    this.startPosition = position;
     this.transport.start(at);
     this.runFrom = at;
     this.runUntil = null;
@@ -239,13 +291,15 @@ export class PlayerEngine {
 
   // --- Notes jouées par l'utilisateur ---------------------------------------------------------
 
+  /** Note jouée par l'utilisateur : tout de suite, sans l'anticipation du Transport. */
   async previewNote(pitch: number, velocity: number): Promise<void> {
     await Tone.start();
-    this.sampler.triggerAttack(Tone.Frequency(pitch, "midi").toNote(), Tone.now(), velocity / 127);
+    const note = Tone.Frequency(pitch, "midi").toNote();
+    this.sampler?.triggerAttack(note, Tone.immediate(), velocity / 127);
   }
 
   releasePreview(pitch: number): void {
-    this.sampler.triggerRelease(Tone.Frequency(pitch, "midi").toNote(), Tone.now());
+    this.sampler?.triggerRelease(Tone.Frequency(pitch, "midi").toNote(), Tone.immediate());
   }
 
   // --- Réglages -------------------------------------------------------------------------------
@@ -322,7 +376,8 @@ export class PlayerEngine {
     this.part?.dispose();
     this.metronomePart?.dispose();
     this.waitPart?.dispose();
-    for (const node of [this.sampler, this.click, this.pianoGain, this.accGain]) node.dispose();
+    for (const node of [this.sampler, this.click, this.pianoGain, this.accGain]) node?.dispose();
+    this.buffers.dispose();
     this.accBuffers.forEach((b) => b.dispose());
   }
 }

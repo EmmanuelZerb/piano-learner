@@ -26,16 +26,18 @@ from app import workflow
 from app.config import Settings
 from app.library import register_track, work_dir
 from app.models import TRANSCRIBABLE_STEMS, Job, JobStatus, Track, TrackSource
+from app.pipeline import midi_in
 from app.pipeline import postprocess as pp
 from app.pipeline import transcribe as tr
 from app.pipeline.errors import Cancelled, PipelineError
-from app.pipeline.ingest import ingest_saved_upload, ingest_youtube
+from app.pipeline.ingest import ingest_saved_upload, ingest_youtube, sniff_file_format
 from app.telemetry import get_logger
 
 log = get_logger("jobs")
 
 # Part de chaque étape dans la barre de progression globale.
 STEP_RANGES: dict[str, tuple[float, float]] = {
+    "midi": (0.0, 0.9),
     "download": (0.0, 0.15),
     "convert": (0.10, 0.15),
     "separate": (0.15, 0.55),
@@ -352,10 +354,21 @@ def run_process(
                 ctx.check()
                 track, _ = register_track(session, settings, work, audio, TrackSource.YOUTUBE)
         elif source == "upload":
+            work, source_path = Path(payload["upload_dir"]), Path(payload["source_path"])
+            if sniff_file_format(source_path) == "mid":
+                track = workflow.import_midi(
+                    settings, session, source_path, payload["filename"], work, ctx.step("midi")
+                )
+                ctx.set_track(track)
+                if options.until != "ingest":
+                    ctx.step("arrange")
+                    workflow.arrange(
+                        settings, track, options.postprocess or midi_in.MIDI_POSTPROCESS
+                    )
+                return
             ctx.step("convert")
-            work = Path(payload["upload_dir"])
             audio = ingest_saved_upload(
-                Path(payload["source_path"]), payload["filename"], work, settings.max_duration_s
+                source_path, payload["filename"], work, settings.max_duration_s
             )
             track, _ = register_track(session, settings, work, audio, TrackSource.UPLOAD)
         else:

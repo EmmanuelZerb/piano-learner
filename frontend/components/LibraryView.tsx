@@ -30,6 +30,8 @@ const STAGE_LABELS: Record<LibraryItem["stage"], { label: string; className: str
 
 function Card({ item }: { item: LibraryItem }) {
   const stage = STAGE_LABELS[item.stage];
+  const stageLabel =
+    item.source === "midi" && item.stage === "transcribed" ? "Notes importées" : stage.label;
   const job = item.active_job;
   return (
     <li className="flex gap-4 rounded-xl border border-zinc-200 p-3 dark:border-zinc-800">
@@ -64,7 +66,7 @@ function Card({ item }: { item: LibraryItem }) {
             </p>
           </div>
           <span className={`shrink-0 rounded px-2 py-0.5 text-xs font-medium ${stage.className}`}>
-            {job ? `${STEP_LABELS[job.step] ?? "En cours"} ${percent(job.progress)}` : stage.label}
+            {job ? `${STEP_LABELS[job.step] ?? "En cours"} ${percent(job.progress)}` : stageLabel}
           </span>
         </div>
 

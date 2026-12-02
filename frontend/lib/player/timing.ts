@@ -39,3 +39,17 @@ export function beatPeriod(tempo: number, speed: number): number {
 export function realDuration(songSeconds: number, speed: number): number {
   return songSeconds / speed;
 }
+
+/**
+ * Position affichée pendant le pré-roll (décompte ou simple anticipation du départ) : les
+ * notes continuent de tomber à la vitesse de lecture et touchent le clavier à `startAt`,
+ * l'instant exact où la première d'entre elles sonne.
+ */
+export function countInPosition(
+  startPosition: number,
+  startAt: number,
+  heard: number,
+  speed: number,
+): number {
+  return startPosition - (startAt - heard) * speed;
+}

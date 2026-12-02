@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.pipeline.cleanup import clean
+from app.pipeline.cleanup import clean, sort_notes
 from app.pipeline.difficulty import LEVELS, build_levels, by_hand
 from app.pipeline.edits import apply_edits, load_edits
 from app.pipeline.hands import split_hands
@@ -105,13 +105,17 @@ def arrange(
         merge_window=params.merge_window_ms / 1000,
     )
     timed = quantize(cleaned, grid, params.quantize, params.quantize_strength / 100)
-    notes = split_hands(timed, params.split_point, params.dynamic_split)
+    # Un fichier MIDI à deux voix donne déjà les mains : on ne les redevine pas.
+    if timed and all(n.hand for n in timed):
+        notes = sort_notes(timed)
+    else:
+        notes = split_hands(timed, params.split_point, params.dynamic_split)
 
     vocals = next((t for t in transcriptions if t.stem == "vocals"), None)
     melody = None
     if params.melody_from_vocals and vocals and vocals.notes:
         melody = clean(vocals.notes, params.min_note_ms / 1000, params.min_velocity, 0.04)
-    pedals = [p for t in transcriptions if t.stem == "piano" for p in t.pedals]
+    pedals = [p for t in transcriptions for p in t.pedals]
 
     key = detect_key(notes)
     end = max((n.end for n in notes), default=grid.beats[-1])

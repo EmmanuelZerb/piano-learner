@@ -16,6 +16,7 @@ Application web locale et personnelle. Elle prend un audio (fichier ou URL YouTu
 | 7 — Mode entraînement (MIDI, attente, libre, score, historique) | ✅ |
 | 8 — Bibliothèque, export MusicXML, éditeur de corrections | ✅ |
 | 9 — Qualité et finitions (logs, mesures, e2e, README) | ✅ |
+| 10 — Import MIDI, pré-roll du décompte, attaque des échantillons compensée, mesure de synchronisation, boutons de niveau et d'entraînement | ✅ |
 
 ## Architecture
 
@@ -45,6 +46,7 @@ backend/                 Python 3.11, géré par uv (pyproject.toml + uv.lock)
   app/pipeline/separate.py Demucs htdemucs_6s, cache par hash, verrou GPU, stems FLAC 24 bits
   app/pipeline/gpu.py    Verrou GPU partagé (Demucs, ByteDance)
   app/pipeline/notes.py  Format pivot Note/Pedal/StemTranscription (JSON) : entrée du post-traitement
+  app/pipeline/midi_in.py  Import d'un fichier MIDI : notes, pédale, mains, grille de tempo, aperçu WAV synthétique
   app/pipeline/transcribe.py  ByteDance (piano) / Basic Pitch (autres), paramètres, cache, manifest
   app/pipeline/midi_io.py  Export pretty_midi : un instrument (= un canal) par stem, CC64 pour la pédale
   app/pipeline/cleanup.py   Tessiture A0–C8, vélocité min, doublons entre stems, notes courtes
@@ -76,8 +78,11 @@ frontend/                Next.js 16 (App Router), React 19, TS strict, Tailwind 
   components/player/     PlayerView (chargement, boucle rAF, raccourcis, clavier à la souris), PlayerControls,
                          usePractice (arbitre, attente, séance), useMidi, PracticePanel (+ bilan), EditorPanel
   lib/player/            engine.ts (Tone), renderer.ts (Canvas), notes.ts, keyboard.ts, practice.ts
-                         (PracticeJudge, waitSteps), midi.ts (Web MIDI),
-                         shortcuts.ts, store.ts (Zustand), samples.mjs (liste Salamander)
+                         (PracticeJudge, waitSteps), midi.ts (Web MIDI), onset.ts (retard d'attaque
+                         des échantillons), shortcuts.ts, store.ts (Zustand), samples.mjs (liste Salamander),
+                         test/fake-tone.ts (faux Tone.js pour tester le moteur)
+  components/player/Segmented.tsx  Boutons exclusifs (niveau, mode d'entraînement, mains)
+  scripts/synccheck.mjs  Mesure dans Chrome : attaque audible de chaque note vs instant affiché
   scripts/fetch-samples.mjs  Télécharge Salamander dans public/samples/ (ignoré par git)
   lib/                   Client API, audio, MIDI, stores
 package.json (racine)    Orchestration uniquement (concurrently)
@@ -165,6 +170,13 @@ Les tests `network` et `ml` sont exclus par défaut. Pour les lancer : `uv run p
   - Vitesse = `bpm × vitesse` : les notes programmées une fois dans un `Tone.Part` ne bougent pas.
   - L'image lit `transport.getTicksAtTime(currentTime - outputLatency)` à chaque `requestAnimationFrame`. Aucun `setInterval`, donc pas de dérive par construction.
   - `window.__playerStats` expose les images/s, la pire image et la dérive mesurée (instantanées et cumulées sur la session).
+- **Import MIDI** (`midi_in.py`) : le fichier est lu avec mido en suivant toute la carte de tempo ; deux voix (deux pistes ou deux canaux) donnent les mains (l'aiguë à droite), sinon le post-traitement les répartit. La grille des temps vient du tempo du fichier (un temps par noire), écrite dans `cache/analysis/{hash}/beats.json` pour que `arrange` ne lance jamais librosa. Un WAV synthétique (piano additif, déterministe) sert d'aperçu et de clé de déduplication. Le fichier d'origine est conservé tel quel dans `midi/midi.mid`. Post-traitement par défaut `MIDI_POSTPROCESS` : sans quantification ni filtrage, le niveau avancé est le fichier. `Track.source = "midi"` : la page du morceau n'affiche ni séparation ni transcription. Les JSON de transcription portent la main en 5e colonne quand elle est connue, et `arrange` ne redevine pas des mains déjà données.
+- **Lecteur — décompte = pré-roll** : pendant le décompte, `songTime()` est négatif (`countInPosition`) : les notes tombent à la vitesse de lecture et touchent le clavier exactement au départ du Transport. Avant, elles restaient figées puis partaient d'un coup, et les touches des notes à t = 0 s'allumaient avant tout son. Les touches ne s'allument que pendant la lecture (`sounding`).
+- **Lecteur — retard d'attaque des échantillons** : les MP3 Salamander commencent par 9 à 15 ms de quasi-silence (plus, selon le décodeur, le délai d'encodage MP3). Au chargement, `onset.ts` mesure sur chaque échantillon décodé le temps avant 10 % du pic ; `triggerAttack` est appelé d'autant plus tôt. Mesuré avec `scripts/synccheck.mjs` : médiane 2 ms, maximum 9 ms entre l'instant affiché et l'attaque audible (sans compensation : 30 à 40 ms de retard).
+- **Lecteur — une image d'avance** : l'image dessinée dans `requestAnimationFrame` n'est affichée qu'à l'image suivante de l'écran ; `songTime(frameInterval)` dessine donc la position entendue à ce moment-là (intervalle mesuré entre deux rAF, ≈ 16,7 ms à 60 Hz). Mesuré en vidéo : touches allumées à ±1 image du son.
+- **Lecteur — notes de l'utilisateur** : `previewNote` déclenche à `Tone.immediate()`, pas `Tone.now()` (qui ajoute l'anticipation de 100 ms).
+- **Mesure de synchronisation** (`scripts/synccheck.mjs`, Playwright + Chrome installé) : un AudioWorklet copie tout ce qui va vers la sortie, horodaté par `currentTime` du contexte, en postant aussi les blocs silencieux (sinon la ligne de temps se comprime). L'attaque de chaque note est cherchée dans la bande de sa hauteur (fenêtre de Hann 1024, pas 32), ce qui est insensible aux accords et aux résonances ; les notes répétées encore en résonance sont ignorées. Un ScriptProcessorNode n'est pas fiable pour cela (blocs manqués, horodatage flou).
+- **CORS** : tout port de `localhost` / `127.0.0.1` est accepté (`allow_origin_regex`) : `next dev -p 3001` fonctionne sans réglage.
 - **Lecteur — son** :
   - Tone.Sampler avec les échantillons Salamander (un toutes les 3 demi-tons), servis localement depuis `/samples/salamander/`.
   - Le sustain est appliqué en prolongeant la note jusqu'au relâchement de la pédale (`sustainedEnds`). Le niveau débutant n'a pas de pédale.

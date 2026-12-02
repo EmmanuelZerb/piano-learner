@@ -10,7 +10,8 @@
     "format": "prettier --write .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "fetch:samples": "node scripts/fetch-samples.mjs"
+    "fetch:samples": "node scripts/fetch-samples.mjs",
+    "check:sync": "node scripts/synccheck.mjs"
   },
   "dependencies": {
     "next": "16.4.5",
@@ -24,8 +25,10 @@
     "@types/node": "^24.19.2",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@vitest/coverage-v8": "^5.1.2",
     "eslint": "^9",
     "eslint-config-next": "16.4.5",
+    "playwright": "^1.49.1",
     "prettier": "^3.9.10",
     "prettier-plugin-tailwindcss": "^0.8.1",
     "tailwindcss": "^4",

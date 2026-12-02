@@ -2,17 +2,22 @@
 entre étapes. Les routes l'appellent directement ; les tâches de fond (phase 5) aussi.
 """
 
+import json
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 
+from sqlmodel import Session
+
 from app.config import Settings
-from app.library import track_dir
-from app.models import Track
+from app.library import register_track, track_dir
+from app.models import Track, TrackSource
+from app.pipeline import midi_in
 from app.pipeline import postprocess as pp
 from app.pipeline import separate as sep
 from app.pipeline import transcribe as tr
 from app.pipeline.errors import PipelineError
-from app.pipeline.ingest import WAV_NAME
+from app.pipeline.ingest import WAV_NAME, IngestedAudio, check_duration
 from app.pipeline.notes import StemTranscription
 from app.system import torch_device
 from app.telemetry import timed
@@ -89,12 +94,15 @@ def load_transcriptions(settings: Settings, track: Track) -> list[StemTranscript
         raise PipelineError("not_transcribed", "Lance d'abord la transcription.", 409)
     params = tr.TranscribeParams(**manifest["params"])
     cache = settings.transcriptions_cache_dir / track.wav_sha256
-    return [
-        StemTranscription.load(
-            cache / f"{tr.cache_key(s, params.engine_for(s), params.params_for(s))}.json"
+
+    def file_of(entry: dict) -> str:  # les anciens manifests n'ont pas le nom du fichier
+        stem = entry["stem"]
+        return (
+            entry.get("file")
+            or f"{tr.cache_key(stem, params.engine_for(stem), params.params_for(stem))}.json"
         )
-        for s in (entry["stem"] for entry in manifest["stems"])
-    ]
+
+    return [StemTranscription.load(cache / file_of(entry)) for entry in manifest["stems"]]
 
 
 def arrange(
@@ -108,3 +116,66 @@ def arrange(
         )
         arrangements = pp.arrange(load_transcriptions(settings, track), grid, params)
         return pp.write_arrangements(arrangements, params, arrangement_dir(settings, track))
+
+
+# --- Fichier MIDI -----------------------------------------------------------------------------
+
+
+def import_midi(
+    settings: Settings,
+    session: Session,
+    source: Path,
+    filename: str,
+    work: Path,
+    on_progress: ProgressFn | None = None,
+) -> Track:
+    """Fichier MIDI → morceau prêt pour le post-traitement : notes et grille lues du fichier,
+    aperçu audio synthétique, fichier d'origine conservé tel quel."""
+    imported = midi_in.read_midi(source)
+    check_duration(imported.duration_s, settings.max_duration_s)
+    if on_progress:
+        on_progress(0.3)
+    midi_in.render_preview(imported.transcription, work / WAV_NAME)
+    if on_progress:
+        on_progress(0.9)
+    audio = IngestedAudio(
+        title=Path(filename).stem or "Sans titre",
+        artist=None,
+        duration_s=imported.duration_s,
+        original_filename=filename,
+    )
+    track, duplicate = register_track(session, settings, work, audio, TrackSource.MIDI)
+    if duplicate:
+        return track
+
+    cache = settings.transcriptions_cache_dir / track.wav_sha256
+    cache.mkdir(parents=True, exist_ok=True)
+    notes_file = f"{tr.cache_key(midi_in.STEM, midi_in.ENGINE, {})}.json"
+    imported.transcription.save(cache / notes_file)
+
+    out = midi_dir(settings, track)
+    out.mkdir(parents=True, exist_ok=True)
+    original = track_dir(settings, track.id) / source.name  # déplacé avec le dossier de travail
+    for name in (midi_in.STEM, tr.MERGED):
+        shutil.copyfile(original, out / f"{name}.mid")
+    manifest = {
+        "params": tr.TranscribeParams().model_dump(),
+        "elapsed_s": 0.0,
+        "source": "midi",
+        "stems": [
+            {
+                "stem": midi_in.STEM,
+                "engine": midi_in.ENGINE,
+                "notes": len(imported.transcription.notes),
+                "pedals": len(imported.transcription.pedals),
+                "cached": False,
+                "file": notes_file,
+            }
+        ],
+    }
+    (out / tr.MANIFEST).write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
+    analysis = settings.analysis_cache_dir / track.wav_sha256
+    analysis.mkdir(parents=True, exist_ok=True)
+    (analysis / pp.BEATS_FILE).write_text(json.dumps(imported.grid.to_dict()), encoding="utf-8")
+    return track
