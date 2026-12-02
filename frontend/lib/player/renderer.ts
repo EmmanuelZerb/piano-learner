@@ -39,6 +39,7 @@ export type FrameInput = {
   showNames: boolean;
   loop: { a: number; b: number } | null;
   countIn: number | null; // temps restants du décompte
+  sounding: boolean; // le lecteur joue : les touches des notes en cours s'allument
   practice: PracticeOverlay | null;
   selected: NoteRef | null; // note sélectionnée dans l'éditeur
   stats: {
@@ -154,7 +155,9 @@ function drawNotes(input: FrameInput, fallHeight: number): void {
 function drawKeyboard(input: FrameInput, top: number): void {
   const { ctx, layout, data, time, height } = input;
   const pressed = new Map<number, Hand>();
-  for (const note of activeNotes(data, time)) pressed.set(note.pitch, note.hand);
+  // À l'arrêt, rien ne sonne : aucune touche n'est allumée, même sur une attaque.
+  if (input.sounding)
+    for (const note of activeNotes(data, time)) pressed.set(note.pitch, note.hand);
 
   const user = input.practice?.keys;
   const waiting = new Set(input.practice?.waitPitches ?? []);

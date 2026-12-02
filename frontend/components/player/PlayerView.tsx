@@ -6,7 +6,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { PlayerControls, type PlayerActions } from "@/components/player/PlayerControls";
 import { deleteSelected, EditorPanel } from "@/components/player/EditorPanel";
-import { PracticePanel, PracticeSummaryDialog } from "@/components/player/PracticePanel";
+import {
+  PracticeExtras,
+  PracticePanel,
+  PracticeSummaryDialog,
+} from "@/components/player/PracticePanel";
 import { useMidi } from "@/components/player/useMidi";
 import { usePractice } from "@/components/player/usePractice";
 import {
@@ -362,10 +366,12 @@ export function PlayerView() {
         stats: s.showStats ? stats : null,
         loop: normalizeLoop(s.loopA, s.loopB, data.duration),
         countIn: countLeft === null ? null : Math.ceil(countLeft / engine.beatPeriod()),
+        sounding: engine.playing && countLeft === null,
         practice: practiceFrame,
         selected: s.editing ? s.selected : null,
       });
-      if (progressRef.current) progressRef.current.style.width = `${(time / data.duration) * 100}%`;
+      if (progressRef.current)
+        progressRef.current.style.width = `${(Math.max(0, time) / data.duration) * 100}%`;
       if (timeRef.current) timeRef.current.textContent = `${clock(time)} / ${clock(data.duration)}`;
     };
 
@@ -468,6 +474,11 @@ export function PlayerView() {
         {!samplesReady && store.status !== "error" && (
           <span className="text-zinc-500">Chargement du piano…</span>
         )}
+        {samplesReady && store.status === "ready" && (
+          <span className="text-zinc-500">
+            Prêt · Espace pour lancer · 1, 2, 3 pour le niveau · N pour le nom des notes
+          </span>
+        )}
       </header>
       <div className="relative min-h-0 flex-1">
         <canvas ref={canvasRef} className="h-full w-full touch-none" />
@@ -480,18 +491,18 @@ export function PlayerView() {
         progressRef={progressRef}
         timeRef={timeRef}
         accompanimentChoices={Object.keys(sources)}
+        originalLabel={track?.source === "midi" ? "Rendu synthétique du MIDI" : "Mixage original"}
         disabled={!samplesReady || duration === 0}
         editor={<EditorPanel trackId={id} />}
         practice={
           <PracticePanel
-            trackId={id}
-            midi={midi}
             onFinish={() => {
               actions.pause();
               void practice.finishSession();
             }}
           />
         }
+        practiceExtras={<PracticeExtras trackId={id} midi={midi} />}
       />
     </div>
   );

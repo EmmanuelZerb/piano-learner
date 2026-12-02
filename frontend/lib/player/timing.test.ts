@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   beatPeriod,
+  countInPosition,
   PPQ,
   realDuration,
   secondsToTicks,
@@ -50,5 +51,17 @@ describe("vitesse", () => {
     const elapsed = 300; // 5 minutes
     const songSeconds = (transportBpm(speed) / 60) * elapsed;
     expect(songSeconds).toBeCloseTo(speed * elapsed, 10);
+  });
+});
+
+describe("pré-roll", () => {
+  it("fait reculer la position pendant le décompte, à la vitesse de lecture", () => {
+    // Départ à 0 dans 2 s : on est 2 s avant le début, puis 0,5 s avant.
+    expect(countInPosition(0, 10, 8, 1)).toBe(-2);
+    expect(countInPosition(0, 10, 9.5, 1)).toBe(-0.5);
+    // À 50 %, 1 s réelle = 0,5 s du morceau ; depuis la position 2.
+    expect(countInPosition(2, 10, 9, 0.5)).toBe(1.5);
+    // Au départ même, la position est celle de départ.
+    expect(countInPosition(2, 10, 10, 0.5)).toBe(2);
   });
 });

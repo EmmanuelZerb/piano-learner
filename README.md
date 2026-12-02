@@ -1,6 +1,6 @@
 # Piano Learner
 
-Application **locale et personnelle** pour apprendre des morceaux au piano. On importe un fichier audio (MP3, WAV, FLAC, M4A) ou une vidéo YouTube. L'application isole la « prod » par IA, la transcrit en MIDI, en tire trois arrangements (débutant, intermédiaire, avancé), puis l'affiche en **notes qui tombent** sur un clavier de 88 touches, avec un vrai son de piano, un mode entraînement au clavier MIDI et un suivi de progression.
+Application **locale et personnelle** pour apprendre des morceaux au piano. On importe un fichier audio (MP3, WAV, FLAC, M4A), une vidéo YouTube ou un fichier MIDI. Pour l'audio, l'application isole la « prod » par IA et la transcrit en MIDI ; un fichier MIDI est lu tel quel. Elle en tire trois arrangements (débutant, intermédiaire, avancé), puis les affiche en **notes qui tombent** sur un clavier de 88 touches, avec un vrai son de piano, un mode entraînement au clavier MIDI et un suivi de progression.
 
 > Outil destiné à un usage strictement personnel, sur des contenus dont vous avez le droit de disposer (morceaux achetés, libres de droits ou dont vous détenez les droits).
 
@@ -9,6 +9,7 @@ Application **locale et personnelle** pour apprendre des morceaux au piano. On i
 | Étape | Outil | Résultat |
 |---|---|---|
 | Import | ffmpeg, yt-dlp | WAV stéréo 44,1 kHz, titre, artiste, miniature |
+| Import MIDI | mido | notes, pédale, mains (si deux pistes) et grille de tempo lues du fichier, sans aucun modèle ; aperçu sonore synthétique |
 | Séparation | Demucs `htdemucs_6s` (GPU) | voix, batterie, basse, piano, guitare, autres |
 | Transcription | ByteDance (piano : notes, vélocité, pédale), Basic Pitch (autres pistes) | un MIDI par piste et un MIDI fusionné |
 | Post-traitement | librosa et règles maison | tempo, quantification, nettoyage, mains gauche/droite, tonalité, accords, 3 niveaux |
@@ -61,12 +62,12 @@ npm run dev        # développement (rechargement automatique)
 
 `npm start` nécessite une première compilation de l'interface : `npm run build`.
 
-1. **Importer** : glisser un fichier ou coller une URL YouTube. Avec « Traiter automatiquement », la séparation, la transcription et les niveaux s'enchaînent. La progression s'affiche en direct, puis la durée de chaque étape. Le bouton « Annuler » arrête le traitement.
+1. **Importer** : glisser un fichier (audio ou `.mid`) ou coller une URL YouTube. Avec « Traiter automatiquement », la séparation, la transcription et les niveaux s'enchaînent. La progression s'affiche en direct, puis la durée de chaque étape. Le bouton « Annuler » arrête le traitement. Un fichier MIDI est prêt à jouer en moins d'une seconde : ses notes sont affichées telles quelles (le niveau avancé est le fichier lui-même, sans quantification).
 2. **Page du morceau** :
    - écouter chaque piste séparée et choisir celles à transcrire (par défaut piano, autres et basse ; ajouter la voix pour avoir la mélodie) ;
    - régler la transcription et le nettoyage, puis relancer seulement le post-traitement (environ 1 s) ;
    - télécharger le MIDI ou le MusicXML de chaque niveau.
-3. **▶ Jouer** : le lecteur.
+3. **▶ Jouer** : le lecteur. Le niveau (débutant, intermédiaire, avancé) et le mode d'entraînement se choisissent par des boutons sous le clavier. Avec le décompte, les notes tombent pendant les quatre temps d'attente et touchent le clavier exactement quand elles sonnent.
 
 | Touche | Action |
 |---|---|
@@ -103,6 +104,7 @@ npm run dev        # développement (rechargement automatique)
 | `npm run test:full` | tous les tests, dont les vrais modèles et un pipeline complet (environ 2 min) |
 | `npm run lint` / `npm run format` | ruff, eslint, prettier, tsc |
 | `npm run doctor` / `npm run check:ml` | diagnostic de l'installation |
+| `npm --prefix frontend run check:sync -- <id du morceau>` | mesure, dans Chrome, l'écart entre chaque note affichée et son attaque audible (voir ci-dessous) |
 
 ## Configuration
 
@@ -131,6 +133,11 @@ Morceau de 3 min, RTX 3060 Ti, i7-8700 :
 | Post-traitement (3 niveaux) | 8 s la première fois, 1 s ensuite |
 | Export MusicXML (niveau avancé) | 7 s |
 | Lecteur | 72 images/s, dérive image/son ≤ 3,2 ms |
+| Attaque audible de chaque note (morceau MIDI, niveau avancé, 29 notes) | médiane 2 ms, maximum 9 ms par rapport à l'instant affiché |
+
+### Vérifier la synchronisation
+
+`npm --prefix frontend run check:sync -- <id du morceau>` ouvre le lecteur dans Chrome (Playwright), copie le son réel de la page avec l'horodatage exact de l'horloge audio, joue le niveau avancé avec décompte et cherche, pour chaque note programmée, son attaque dans la bande de fréquence de sa hauteur. Le script échoue si la médiane dépasse 5 ms ou le maximum 20 ms. Les échantillons Salamander commencent par 9 à 15 ms de quasi-silence : le lecteur mesure ce retard au chargement et déclenche chaque échantillon d'autant plus tôt.
 
 Un pipeline complet sur une vidéo YouTube de 19 s prend 29 s.
 

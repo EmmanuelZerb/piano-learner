@@ -232,6 +232,7 @@ def transcribe_stems(
                 "notes": len(t.notes),
                 "pedals": len(t.pedals),
                 "cached": t.stem in cached,
+                "file": jsons[t.stem].name,
             }
             for t in transcriptions
         ],

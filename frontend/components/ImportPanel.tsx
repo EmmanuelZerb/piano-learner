@@ -5,7 +5,8 @@ import { useEffect, useRef, useState, type DragEvent, type FormEvent } from "rea
 import { JobProgress } from "@/components/JobProgress";
 import { createUploadJob, createYoutubeJob, listJobs, type Job } from "@/lib/api";
 
-const ACCEPT = ".mp3,.wav,.flac,.m4a,audio/mpeg,audio/wav,audio/flac,audio/mp4";
+const ACCEPT =
+  ".mp3,.wav,.flac,.m4a,.mid,.midi,audio/mpeg,audio/wav,audio/flac,audio/mp4,audio/midi,audio/mid";
 
 export function ImportPanel({ onImported }: { onImported: () => void }) {
   const [url, setUrl] = useState("");
@@ -81,8 +82,10 @@ export function ImportPanel({ onImported }: { onImported: () => void }) {
             : "border-zinc-300 hover:border-zinc-400 dark:border-zinc-700"
         } ${sending ? "pointer-events-none opacity-50" : ""}`}
       >
-        <p className="font-medium">Glisse un fichier audio ici ou clique pour choisir</p>
-        <p className="mt-1 text-sm text-zinc-500">MP3, WAV, FLAC ou M4A</p>
+        <p className="font-medium">Glisse un fichier ici ou clique pour choisir</p>
+        <p className="mt-1 text-sm text-zinc-500">
+          Audio (MP3, WAV, FLAC, M4A : transcrit par IA) ou MIDI (.mid : notes lues telles quelles)
+        </p>
         <input
           ref={fileInput}
           type="file"
@@ -100,7 +103,7 @@ export function ImportPanel({ onImported }: { onImported: () => void }) {
           type="url"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
-          placeholder="https://www.youtube.com/watch?v=…"
+          placeholder="ou colle une URL YouTube : https://www.youtube.com/watch?v=…"
           disabled={sending}
           className="flex-1 rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm dark:border-zinc-700"
         />

@@ -22,7 +22,7 @@ THUMBNAIL_NAME = "thumbnail.jpg"
 SAMPLE_RATE = 44100
 CHANNELS = 2
 
-ALLOWED_FORMATS = {"mp3", "wav", "flac", "m4a"}
+ALLOWED_FORMATS = {"mp3", "wav", "flac", "m4a", "mid"}
 _CHUNK = 1024 * 1024
 
 
@@ -60,7 +60,14 @@ def sniff_audio_format(header: bytes) -> str | None:
         return "flac"
     if header[4:8] == b"ftyp":
         return "m4a"  # conteneur MP4/ISO ; ffprobe confirme ensuite la présence d'audio
+    if header.startswith(b"MThd"):
+        return "mid"  # fichier MIDI : importé sans transcription (notes lues du fichier)
     return None
+
+
+def sniff_file_format(path: Path) -> str | None:
+    with path.open("rb") as f:
+        return sniff_audio_format(f.read(16))
 
 
 def save_stream(src: BinaryIO, dest: Path, max_bytes: int) -> int:
@@ -139,12 +146,11 @@ def save_upload(src: BinaryIO, filename: str, work_dir: Path, max_bytes: int) ->
     source = work_dir / f"source{suffix}"
     save_stream(src, source, max_bytes)
 
-    with source.open("rb") as f:
-        fmt = sniff_audio_format(f.read(16))
-    if fmt not in ALLOWED_FORMATS:
+    if sniff_file_format(source) not in ALLOWED_FORMATS:
         raise PipelineError(
             "unsupported_format",
-            "Format non reconnu : seuls les vrais fichiers MP3, WAV, FLAC et M4A sont acceptés.",
+            "Format non reconnu : seuls les vrais fichiers MP3, WAV, FLAC, M4A et MIDI (.mid) "
+            "sont acceptés.",
             415,
         )
     return source

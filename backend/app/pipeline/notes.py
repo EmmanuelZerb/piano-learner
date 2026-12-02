@@ -57,7 +57,9 @@ class StemTranscription:
             "engine": self.engine,
             "params": self.params,
             "notes": [
-                [n.pitch, round(n.start, 4), round(n.end, 4), n.velocity] for n in self.notes
+                [n.pitch, round(n.start, 4), round(n.end, 4), n.velocity]
+                + ([n.hand] if n.hand else [])
+                for n in self.notes
             ],
             "pedals": [[round(p.start, 4), round(p.end, 4)] for p in self.pedals],
         }
@@ -72,7 +74,10 @@ class StemTranscription:
             stem=data["stem"],
             engine=data["engine"],
             params=data["params"],
-            notes=[Note(int(p), float(s), float(e), int(v)) for p, s, e, v in data["notes"]],
+            notes=[
+                Note(int(p), float(s), float(e), int(v), h[0] if h else None)
+                for p, s, e, v, *h in data["notes"]
+            ],
             pedals=[Pedal(float(s), float(e)) for s, e in data["pedals"]],
         )
 
